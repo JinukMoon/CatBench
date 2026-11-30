@@ -44,6 +44,7 @@ class DispersionCorrection:
         functional_name: str = 'pbe',
         vdw_cutoff: float = 9000,
         cn_cutoff: float = 1600,
+        backend: str = 'pair_d3',
         **kwargs
     ):
         """
@@ -61,6 +62,11 @@ class DispersionCorrection:
                 included. An unsupported name raises ValueError.
             vdw_cutoff: van der Waals cutoff in au² (default: 9000 = 50.2 Å)
             cn_cutoff: Coordination number cutoff in au² (default: 1600 = 21.2 Å)
+            backend: D3 engine (1.1.8).
+                - 'pair_d3': built-in CUDA kernel (default; all published leaderboard results)
+                - 'cuda_dispersion': CUDA-Dispersion (MDIL-SNU, GPL-3.0, install separately).
+                  4-30x faster per call, agrees with simple-dftd3 as well as pair_d3, but is
+                  not bit-identical to it. The engine is recorded in result.json.
             **kwargs: Additional parameters passed to underlying D3Calculator
             
         Raises:
@@ -74,10 +80,16 @@ class DispersionCorrection:
         self.functional_name = functional_name
         self.vdw_cutoff = vdw_cutoff
         self.cn_cutoff = cn_cutoff
+        if backend not in ('pair_d3', 'cuda_dispersion'):
+            raise ValueError(f"backend must be 'pair_d3' or 'cuda_dispersion', got {backend!r}")
+        self.backend = backend
         self.kwargs = kwargs
         
-        # Try to import D3Calculator
-        self._d3_calculator_class = self._get_d3_calculator_class()
+        if backend == 'cuda_dispersion':
+            from catbench.dispersion.cuda_dispersion_backend import make_cuda_dispersion_d3
+            self._d3_calculator_class = make_cuda_dispersion_d3
+        else:
+            self._d3_calculator_class = self._get_d3_calculator_class()
         
         # Create and cache D3 calculator instance
         self._d3_calc = None
@@ -166,7 +178,8 @@ class DispersionCorrection:
             f"damping='{self.damping_type}', "
             f"functional='{self.functional_name}', "
             f"vdw_cutoff={self.vdw_cutoff}, "
-            f"cn_cutoff={self.cn_cutoff})"
+            f"cn_cutoff={self.cn_cutoff}, "
+            f"backend='{self.backend}')"
         )
 
 

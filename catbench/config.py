@@ -25,6 +25,9 @@ CALCULATION_DEFAULTS = {
     # 1.1.7: resume a pre-1.1.6 result (no calculator stamp) with a multi-head/multi-task
     # calculator anyway. Off by default: the old run may have used another head.
     "allow_unstamped_resume": False,
+    # 1.1.8: repair left-handed cells, zero cells and reactions without a clean slab
+    # in memory before calculating (catbench.adsorption.data.input_fixes).
+    "input_fixes": True,
 
     # Bond analysis
     "chemical_bond_cutoff": 6.0,  # Chemical bond cutoff in Å for max_bond_change calculation

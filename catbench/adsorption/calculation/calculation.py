@@ -360,6 +360,14 @@ class AdsorptionCalculation:
         data = load_catbench_json(path_json)
         self._input_meta = {"input_file": os.path.basename(path_json), "input_md5": md5,
                             "n_reactions_input": len(data)}
+        # 1.1.8: repair left-handed / zero cells and reactions without a clean slab
+        # in memory (raw file untouched); counts are stamped into result.json.
+        if self.config.get("input_fixes", True):
+            from catbench.adsorption.data.input_fixes import apply_input_fixes
+            fixes = apply_input_fixes(data)
+            if fixes:
+                self._input_meta["input_fixes"] = fixes
+                print(f"Input repairs applied (raw file unchanged): {fixes}")
         return data
     
     def _setup_directories(self, mode_suffix=""):

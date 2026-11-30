@@ -1,0 +1,107 @@
+"""1.1.8: in-memory input repairs and the optional CUDA-Dispersion D3 backend."""
+import numpy as np
+import pytest
+from ase import Atoms
+from ase.build import fcc111, add_adsorbate, molecule
+
+from catbench.adsorption.data.input_fixes import apply_input_fixes, reaction_adsorbate_indices
+
+
+def _rxn(raw, ref, ads=None):
+    return {"raw": raw, "ref_ads_eng": ref, "adsorbate_indices": ads or []}
+
+
+def test_left_handed_cell_is_swapped_without_moving_atoms():
+    slab = fcc111("Pt", (2, 3, 3), vacuum=8)
+    cell = slab.cell.array.copy()
+    slab.set_cell(cell[[1, 0, 2]], scale_atoms=False)      # same lattice, negative det
+    assert np.linalg.det(slab.cell.array) < 0
+    pos = slab.positions.copy()
+    data = {"r1": _rxn({"star": {"atoms": slab, "stoi": -1, "energy_ref": 0.0}}, 0.0)}
+    fixes = apply_input_fixes(data)
+    out = data["r1"]["raw"]["star"]["atoms"]
+    assert fixes == {"left_handed_cell": 1}
+    assert np.linalg.det(out.cell.array) > 0
+    assert np.allclose(out.positions, pos)
+
+
+def test_zero_cell_family_gets_one_common_box():
+    mol = molecule("C6H6")
+    ads = mol.copy() + Atoms("O", positions=[[0, 0, 2.5]])
+    for a in (mol, ads):
+        a.set_cell(np.zeros((3, 3)))
+        a.pbc = True
+    gas = molecule("O2"); gas.set_cell(np.zeros((3, 3))); gas.pbc = True
+    d0 = ads.positions - mol.positions[0]
+    data = {"Fam_O* ": _rxn({"star": {"atoms": mol, "stoi": -1, "energy_ref": 0.0},
+                             "Ostar": {"atoms": ads, "stoi": 1, "energy_ref": 0.0},
+                             "O2gas": {"atoms": gas, "stoi": -0.5, "energy_ref": 0.0}}, 0.0)}
+    fixes = apply_input_fixes(data)
+    raw = data["Fam_O* "]["raw"]
+    assert fixes == {"degenerate_cell": 3}
+    for k in raw:
+        assert np.linalg.matrix_rank(raw[k]["atoms"].cell.array) == 3
+    # slab and adslab share translation and cell -> relative geometry identical
+    assert np.allclose(raw["star"]["atoms"].cell.array, raw["Ostar"]["atoms"].cell.array)
+    assert np.allclose(raw["Ostar"]["atoms"].positions - raw["star"]["atoms"].positions[0], d0)
+
+
+def test_missing_star_uses_reactant_surface_when_energy_matches():
+    c = fcc111("Pt", (2, 2, 3), vacuum=10)
+    add_adsorbate(c, "C", 1.5, "fcc")
+    ch = c.copy() + Atoms("H", positions=[c.positions[-1] + [0, 0, 1.1]])
+    h2 = molecule("H2")
+    raw = {"Cstar": {"atoms": c, "stoi": -1, "energy_ref": -100.0},
+           "CHstar": {"atoms": ch, "stoi": 1, "energy_ref": -103.2},
+           "H2gas": {"atoms": h2, "stoi": -0.5, "energy_ref": -6.8}}
+    data = {"Pt_C* + 0.5H2 -> CH*": _rxn(raw, -103.2 + 100.0 + 3.4)}
+    fixes = apply_input_fixes(data)
+    r = data["Pt_C* + 0.5H2 -> CH*"]
+    assert fixes == {"missing_star_relabel": 1}
+    assert "star" in r["raw"] and "Cstar" not in r["raw"]
+    assert r["adsorbate_indices"] == [len(ch) - 1]
+
+
+def test_missing_star_left_alone_when_energy_does_not_match():
+    c = fcc111("Pt", (2, 2, 3), vacuum=10)
+    add_adsorbate(c, "C", 1.5, "fcc")
+    ch = c.copy() + Atoms("H", positions=[c.positions[-1] + [0, 0, 1.1]])
+    raw = {"Cstar": {"atoms": c, "stoi": -1, "energy_ref": -100.0},
+           "CHstar": {"atoms": ch, "stoi": 1, "energy_ref": -103.2}}
+    data = {"r": _rxn(raw, 999.0)}
+    assert apply_input_fixes(data) is None
+    assert "star" not in data["r"]["raw"]
+
+
+def test_fragment_rule_ignores_spectator_water():
+    c = fcc111("Pt", (3, 3, 3), vacuum=10)
+    add_adsorbate(c, "C", 1.5, "fcc")
+    w = molecule("H2O"); w.translate(c.positions[0] + [4, 4, 9])
+    slab = c + w
+    adslab = slab.copy() + Atoms("H", positions=[c.positions[-1] + [0, 0, 1.1]])
+    idx = reaction_adsorbate_indices(slab, adslab)
+    assert idx == [len(adslab) - 1]           # the C-H hydrogen, not a water H
+
+
+def test_nothing_to_fix_returns_none():
+    slab = fcc111("Pt", (2, 2, 3), vacuum=8)
+    data = {"r": _rxn({"star": {"atoms": slab, "stoi": -1, "energy_ref": 0.0}}, 0.0)}
+    assert apply_input_fixes(data) is None
+
+
+def test_dispersion_backend_name_is_checked():
+    pytest.importorskip("torch")
+    from catbench.dispersion import DispersionCorrection
+    with pytest.raises(ValueError):
+        DispersionCorrection(backend="nope")
+
+
+def test_cuda_dispersion_backend_without_package_says_how_to_install():
+    try:
+        import cuda_d3  # noqa: F401
+        pytest.skip("CUDA-Dispersion is installed here")
+    except ImportError:
+        pass
+    from catbench.dispersion.cuda_dispersion_backend import make_cuda_dispersion_d3
+    with pytest.raises(ImportError, match="CUDA-Dispersion"):
+        make_cuda_dispersion_d3("damp_bj", "pbe", 9000, 1600)
