@@ -130,7 +130,7 @@ def _fragments(atoms):
 def _centroid(atoms, frag):
     from ase.geometry import find_mic
     pos = atoms.positions[frag]
-    if np.any(atoms.pbc) and np.linalg.matrix_rank(atoms.cell.array) == 3:
+    if np.any(atoms.pbc):   # find_mic handles partial pbc (rank-2 slab cells) too
         d, _ = find_mic(pos - pos[0], atoms.cell, atoms.pbc)
         pos = pos[0] + d
     return pos.mean(0)
@@ -147,7 +147,7 @@ def reaction_adsorbate_indices(slab, adslab):
     af = [(f, form(adslab, f), _centroid(adslab, f)) for f in _fragments(adslab)]
     def dist(c, c2):
         d = c - c2
-        if np.any(adslab.pbc) and np.linalg.matrix_rank(adslab.cell.array) == 3:
+        if np.any(adslab.pbc):
             from ase.geometry import find_mic
             d = find_mic(d[None, :], adslab.cell, adslab.pbc)[0][0]
         return float(np.linalg.norm(d))

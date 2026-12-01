@@ -191,3 +191,16 @@ def test_legacy_structure_cache_dropped_when_repairs_apply(tmp_path):
     c2 = _calc_obj(tmp_path, None)                        # no repairs: 1.1.7 cache kept
     _, _, _, cache2 = c2._load_existing_results(str(d))
     assert "k" in cache2
+
+
+def test_spectator_across_periodic_image_rank2_cell():
+    s = fcc111("Pt", (3, 3, 3))                    # rank-2 cell, pbc [T, T, F]
+    add_adsorbate(s, Atoms("OH", positions=[[0, 0, 0], [0, 0, 0.97]]), 2.0, "ontop")
+    spect = molecule("H2O"); spect.translate(s.positions[0] + [3, 3, 9])
+    slab = s + spect
+    o = len(s) - 2
+    adslab = slab.copy() + Atoms("H", positions=[slab.positions[o] + [0.95, 0, 0.2]])
+    for i in (len(s), len(s) + 1, len(s) + 2):
+        adslab.positions[i] += adslab.cell[0]
+    idx = reaction_adsorbate_indices(slab, adslab)
+    assert idx[0] in {o + 1, len(adslab) - 1}
