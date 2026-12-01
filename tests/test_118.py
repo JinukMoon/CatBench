@@ -105,3 +105,42 @@ def test_cuda_dispersion_backend_without_package_says_how_to_install():
     from catbench.dispersion.cuda_dispersion_backend import make_cuda_dispersion_d3
     with pytest.raises(ImportError, match="CUDA-Dispersion"):
         make_cuda_dispersion_d3("damp_bj", "pbe", 9000, 1600)
+
+
+# ---- review 2026-12-01 (snu-astra) regressions
+def test_rank2_slab_cell_is_left_alone():
+    slab = fcc111("Pt", (2, 2, 3))            # cell z = 0, pbc [T, T, F]: a valid surface
+    assert np.linalg.matrix_rank(slab.cell.array) == 2
+    cell = slab.cell.array.copy()
+    data = {"r": _rxn({"star": {"atoms": slab, "stoi": -1, "energy_ref": 0.0}}, 0.0)}
+    assert apply_input_fixes(data) is None
+    assert np.allclose(data["r"]["raw"]["star"]["atoms"].cell.array, cell)
+
+
+def test_new_water_not_cancelled_against_spectator_water():
+    s = fcc111("Pt", (3, 3, 3), vacuum=10)
+    add_adsorbate(s, Atoms("OH", positions=[[0, 0, 0], [0, 0, 0.97]]), 2.0, "ontop")
+    spect = molecule("H2O"); spect.translate(s.positions[0] + [5, 5, 10])
+    slab = s + spect                                           # OH* + spectator water
+    o = len(s) - 2                                             # O of OH*
+    new_h = slab.positions[o] + [0.95, 0, 0.2]
+    adslab = slab.copy() + Atoms("H", positions=[new_h])       # H2O* + spectator water
+    idx = reaction_adsorbate_indices(slab, adslab)
+    spectator_h = {len(s) + 1, len(s) + 2}                     # H atoms of the solvent water
+    new_water_h = {o + 1, len(adslab) - 1}                     # either H of the formed H2O
+    assert len(idx) == 1 and idx[0] in new_water_h and idx[0] not in spectator_h
+
+
+def test_left_handed_check_uses_swapped_pbc():
+    a = Atoms("H2", positions=[[1, 1, 1], [7, 1, 1]], cell=np.diag([-10, 20, 30]), pbc=[True, False, False])
+    data = {"r": _rxn({"star": {"atoms": a, "stoi": -1, "energy_ref": 0.0}}, 0.0)}
+    assert apply_input_fixes(data) == {"left_handed_cell": 1}
+    out = data["r"]["raw"]["star"]["atoms"]
+    assert np.linalg.det(out.cell.array) > 0 and list(out.pbc) == [False, True, False]
+
+
+def test_cuda_dispersion_rejects_extra_physics_options():
+    from catbench.dispersion.cuda_dispersion_backend import make_cuda_dispersion_d3
+    for kw in ({"s9": 0.0}, {"cn_func": "fourierd3"}):
+        with pytest.raises(ValueError, match="unsupported"):
+            make_cuda_dispersion_d3("damp_bj", "pbe", 9000, 1600, **kw)

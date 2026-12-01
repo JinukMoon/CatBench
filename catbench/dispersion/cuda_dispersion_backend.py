@@ -13,6 +13,12 @@ resumed across backends.
 
 
 def make_cuda_dispersion_d3(damping_type, functional_name, vdw_cutoff, cn_cutoff, **kwargs):
+    if kwargs:
+        # cn_func, cn_rcut, s9 (ATM three-body) ... change the energy but are not part of the
+        # dispersion stamp, so a run could be resumed with different physics. Not supported.
+        raise ValueError(
+            f"backend='cuda_dispersion' takes only damping_type, functional_name, vdw_cutoff and "
+            f"cn_cutoff (two-body D3, like pair_d3); unsupported options: {sorted(kwargs)}")
     try:
         from cuda_d3 import CudaD3Calculator
     except ImportError as e:
@@ -28,7 +34,7 @@ def make_cuda_dispersion_d3(damping_type, functional_name, vdw_cutoff, cn_cutoff
         """CUDA-Dispersion D3 with the attributes CatBench stamps into result.json."""
 
     calc = CudaDispersionD3Calculator(functional_name, damping_type, vdw_cutoff=vdw_cutoff,
-                                      cn_cutoff=cn_cutoff, s9=0.0, **kwargs)
+                                      cn_cutoff=cn_cutoff, s9=0.0)
     calc.damp_name = damping_type
     calc.func_name = functional_name
     calc.rthr = vdw_cutoff

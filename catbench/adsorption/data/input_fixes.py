@@ -51,7 +51,7 @@ def _fix_left_handed(atoms) -> bool:
     if np.any(atoms.pbc):
         from ase.geometry import get_distances
         before = get_distances(atoms.positions, cell=cell, pbc=atoms.pbc)[1]
-        after = get_distances(atoms.positions, cell=new, pbc=atoms.pbc)[1]
+        after = get_distances(atoms.positions, cell=new, pbc=np.asarray(atoms.pbc)[[1, 0, 2]])[1]
         if np.abs(after - before).max() > 1e-9:
             return False
     pbc = list(atoms.pbc)
@@ -69,16 +69,18 @@ def _mic_equals_plain(pos, cell) -> float:
 
 
 def _fix_degenerate_cells(data, vacuum: float) -> int:
-    """Group rank<3 structures (surface ones by family, gases one by one), box them."""
+    """Box periodic structures whose cell is entirely zero (surface ones by family, gases
+    one by one). A rank-2 slab cell with pbc [T, T, F] is a valid surface and is left alone."""
     groups = {}   # group key -> list of Atoms
     for key, rxn in data.items():
         family = str(key).split("_", 1)[0]
         for name, spec in _structures(rxn).items():
             atoms = spec.get("atoms") if isinstance(spec, dict) else None
-            # only periodic structures without a full cell are broken; a molecule with
-            # pbc=False and no cell is a valid non-periodic system and stays as it is
+            # only a periodic structure with NO cell at all is broken (Koshy); a molecule
+            # with pbc=False is a valid non-periodic system, and a rank-2 slab cell keeps
+            # its real lattice
             if (atoms is None or not np.any(atoms.pbc)
-                    or np.linalg.matrix_rank(np.asarray(atoms.cell.array)) == 3):
+                    or np.any(np.abs(np.asarray(atoms.cell.array)) > 0)):
                 continue
             if "gas" in str(name) or not str(name).endswith("star"):
                 gk = ("gas", key, name)
@@ -125,19 +127,33 @@ def _fragments(atoms):
     return frags
 
 
+def _centroid(atoms, frag):
+    from ase.geometry import find_mic
+    pos = atoms.positions[frag]
+    if np.any(atoms.pbc) and np.linalg.matrix_rank(atoms.cell.array) == 3:
+        d, _ = find_mic(pos - pos[0], atoms.cell, atoms.pbc)
+        pos = pos[0] + d
+    return pos.mean(0)
+
+
 def reaction_adsorbate_indices(slab, adslab):
-    """Atoms the reaction adds to `slab`, found by cancelling unchanged H/C/N/O
-    fragments (spectator water, surface H). Falls back to the height rule."""
+    """Atoms the reaction adds to `slab`. Fragments of the same formula are paired
+    nearest-centroid first, so an unchanged spectator (solvent water, surface H) cancels
+    against itself and a newly formed molecule of the same formula is left over (e.g.
+    OH* -> H2O* next to solvent water). Falls back to the height rule."""
     from catbench.utils.data_utils import detect_adsorbate_indices
     form = lambda a, f: "".join(sorted(a[i].symbol for i in f))
-    left = Counter(form(slab, f) for f in _fragments(slab))
-    changed = []
-    for f in _fragments(adslab):
-        k = form(adslab, f)
-        if left[k] > 0:
-            left[k] -= 1
-        else:
-            changed.append(f)
+    sf = [(form(slab, f), _centroid(slab, f)) for f in _fragments(slab)]
+    af = [(f, form(adslab, f), _centroid(adslab, f)) for f in _fragments(adslab)]
+    pairs = sorted((np.linalg.norm(c - c2), i, j)
+                   for i, (_, k, c) in enumerate(af)
+                   for j, (k2, c2) in enumerate(sf) if k == k2)
+    used_a, used_s = set(), set()
+    for _, i, j in pairs:
+        if i not in used_a and j not in used_s:
+            used_a.add(i)
+            used_s.add(j)
+    changed = [f for i, (f, _, _) in enumerate(af) if i not in used_a]
     extra = Counter(adslab.get_chemical_symbols())
     extra.subtract(Counter(slab.get_chemical_symbols()))
     extra = +extra

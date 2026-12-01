@@ -150,7 +150,13 @@ class AdsorptionCalculation:
             json.dumps(self._dispersion_info(), sort_keys=True),
             # 1.1.6: so does the model head/task of a multi-head model.
             json.dumps(self._calculator_info(), sort_keys=True),
+            # 1.1.8: and the in-memory input repairs (they change cells / reference surface)
+            json.dumps(self._input_fixes_sig(), sort_keys=True),
         ]
+
+    def _input_fixes_sig(self):
+        """Repairs applied to the loaded input (None when nothing was changed)."""
+        return getattr(self, "_input_meta", {}).get("input_fixes")
 
     # Attributes through which multi-head/multi-task MLIP calculators expose the
     # head they actually use: MACE (head, available_heads), fairchem UMA (task_name),
@@ -412,6 +418,18 @@ class AdsorptionCalculation:
                         f"Existing results in {save_directory} were computed with dispersion "
                         f"{prev}, but this run uses {cur}. Use a different mlip_name (e.g. a "
                         f"'_D3' suffix) or delete the old results.")
+            # 1.1.8: results computed on unrepaired input (or with other repairs) must not be
+            # mixed with results computed on the repaired input.
+            if prev_settings:
+                prev_fix = prev_settings.get("input_fixes")
+                cur_fix = self._input_fixes_sig()
+                if prev_fix != cur_fix:
+                    raise RuntimeError(
+                        f"Existing results in {save_directory} were computed with input repairs "
+                        f"{prev_fix}, but this run applies {cur_fix} (catbench 1.1.8 repairs "
+                        f"left-handed cells, zero cells and reactions without a clean slab). "
+                        f"Delete or move {save_directory} and start fresh, or pass "
+                        f"input_fixes=False to continue on the unrepaired input.")
             prev_calc = prev_settings.get("calculator")
             n_prev = sum(1 for k in final_result if not k.startswith("_") and k != "calculation_settings")
             if prev_calc is None:
