@@ -420,11 +420,12 @@ class AdsorptionCalculation:
                         f"'_D3' suffix) or delete the old results.")
             # 1.1.8: results computed on unrepaired input (or with other repairs) must not be
             # mixed with results computed on the repaired input.
-            if prev_settings:
-                prev_fix = prev_settings.get("input_fixes")
-                cur_fix = self._input_fixes_sig()
-                if prev_fix != cur_fix:
-                    raise RuntimeError(
+            # Compared even when the old file has no settings: a legacy result made on the
+            # unrepaired input must not be resumed once repairs apply.
+            prev_fix = prev_settings.get("input_fixes")
+            cur_fix = self._input_fixes_sig()
+            if prev_fix != cur_fix:
+                raise RuntimeError(
                         f"Existing results in {save_directory} were computed with input repairs "
                         f"{prev_fix}, but this run applies {cur_fix} (catbench 1.1.8 repairs "
                         f"left-handed cells, zero cells and reactions without a clean slab). "
@@ -480,13 +481,18 @@ class AdsorptionCalculation:
             # dispersion entry. They were written without catbench-attached D3 only if
             # the run had none, so keep them when this run has none either (resuming
             # an interrupted 1.1.4 run must not re-relax every slab).
+            no_fix = self._input_fixes_sig() is None   # 1.1.8 repairs change the input
             if (isinstance(stored, list) and len(stored) == 4 and stored == current[:4]
-                    and self._dispersion_info().get("method") == "none"):
+                    and self._dispersion_info().get("method") == "none" and no_fix):
                 stored = current
             # Caches written by 1.1.5 carry no calculator entry; keep them when the rest
             # matches, like the result file itself (which cannot be checked either).
-            if (isinstance(stored, list) and len(stored) == 5 and stored == current[:5]
+            if (isinstance(stored, list) and len(stored) == 5 and stored == current[:5] and no_fix
                     and (not self._selects_head() or self.config.get("allow_unstamped_resume"))):
+                stored = current
+            # Caches written by 1.1.6/1.1.7 carry no repair entry; keep them only when this
+            # run repairs nothing (the input they were relaxed from is the same).
+            if isinstance(stored, list) and len(stored) == 6 and stored == current[:6] and no_fix:
                 stored = current
             if stored != current:
                 if structure_cache:

@@ -144,3 +144,50 @@ def test_cuda_dispersion_rejects_extra_physics_options():
     for kw in ({"s9": 0.0}, {"cn_func": "fourierd3"}):
         with pytest.raises(ValueError, match="unsupported"):
             make_cuda_dispersion_d3("damp_bj", "pbe", 9000, 1600, **kw)
+
+
+# ---- second review (2026-12-01)
+def test_spectator_across_periodic_image_still_cancels():
+    s = fcc111("Pt", (3, 3, 3), vacuum=10)
+    add_adsorbate(s, Atoms("OH", positions=[[0, 0, 0], [0, 0, 0.97]]), 2.0, "ontop")
+    spect = molecule("H2O"); spect.translate(s.positions[0] + [5, 5, 10])
+    slab = s + spect
+    o = len(s) - 2
+    adslab = slab.copy() + Atoms("H", positions=[slab.positions[o] + [0.95, 0, 0.2]])
+    # move only the spectator by one lattice vector in the adslab (same physical structure)
+    for i in (len(s), len(s) + 1, len(s) + 2):
+        adslab.positions[i] += adslab.cell[0]
+    idx = reaction_adsorbate_indices(slab, adslab)
+    assert idx[0] in {o + 1, len(adslab) - 1}
+
+
+def _calc_obj(tmp_path, fixes):
+    import os
+    from ase.calculators.emt import EMT
+    from catbench.adsorption import AdsorptionCalculation
+    os.chdir(tmp_path)
+    c = AdsorptionCalculation([EMT()], mlip_name="M", benchmark="X")
+    c._input_meta = {"input_fixes": fixes} if fixes else {}
+    return c
+
+
+def test_legacy_result_without_settings_refused_when_repairs_apply(tmp_path):
+    import json, os
+    c = _calc_obj(tmp_path, {"left_handed_cell": 4})
+    d = tmp_path / "res"; d.mkdir()
+    (d / "M_result.json").write_text(json.dumps({"r1": {}}))
+    with pytest.raises(RuntimeError, match="input repairs"):
+        c._load_existing_results(str(d))
+
+
+def test_legacy_structure_cache_dropped_when_repairs_apply(tmp_path):
+    import json
+    c = _calc_obj(tmp_path, {"degenerate_cell": 2})
+    d = tmp_path / "res"; d.mkdir()
+    sig6 = c._relax_sig()[:6]
+    (d / "M_structure_cache.json").write_text(json.dumps({"__relax_config__": sig6, "k": {"e": 1}}))
+    _, _, _, cache = c._load_existing_results(str(d))
+    assert cache == {}
+    c2 = _calc_obj(tmp_path, None)                        # no repairs: 1.1.7 cache kept
+    _, _, _, cache2 = c2._load_existing_results(str(d))
+    assert "k" in cache2

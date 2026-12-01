@@ -145,7 +145,14 @@ def reaction_adsorbate_indices(slab, adslab):
     form = lambda a, f: "".join(sorted(a[i].symbol for i in f))
     sf = [(form(slab, f), _centroid(slab, f)) for f in _fragments(slab)]
     af = [(f, form(adslab, f), _centroid(adslab, f)) for f in _fragments(adslab)]
-    pairs = sorted((np.linalg.norm(c - c2), i, j)
+    def dist(c, c2):
+        d = c - c2
+        if np.any(adslab.pbc) and np.linalg.matrix_rank(adslab.cell.array) == 3:
+            from ase.geometry import find_mic
+            d = find_mic(d[None, :], adslab.cell, adslab.pbc)[0][0]
+        return float(np.linalg.norm(d))
+
+    pairs = sorted((dist(c, c2), i, j)
                    for i, (_, k, c) in enumerate(af)
                    for j, (k2, c2) in enumerate(sf) if k == k2)
     used_a, used_s = set(), set()
