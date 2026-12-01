@@ -227,6 +227,12 @@ calc_d3 = d3.apply(YourCalculator(...))
 AdsorptionCalculation([calc_d3] * 3, mlip_name="YourMLIP_D3", benchmark="dataset_name").run()
 ```
 
+Since v1.1.8 the D3 term can also come from [CUDA-Dispersion](https://github.com/MDIL-SNU/CUDA-Dispersion)
+(GPL-3.0, installed separately: `CUDA_ARCHS=sm_89 pip install './CUDA-Dispersion[ase]'`):
+`DispersionCorrection(backend="cuda_dispersion")`. It is 4-30x faster per call and agrees with
+simple-dftd3 at least as well as the built-in kernel, but is not bit-identical to it; the engine is recorded in
+`result.json` and a result is never resumed with the other engine.
+
 **OC20 mode** for MLIPs that predict adsorption energy directly:
 
 ```python
@@ -322,6 +328,14 @@ Since v1.1.7 a calculation with a multi-head/multi-task model (several MACE head
 `task_name` or a SevenNet `modal`) refuses to resume a result written before v1.1.6, because the old
 head cannot be checked: move the old `result/<mlip_name>` folder away and start fresh, or pass
 `allow_unstamped_resume=True` if you know the old run used the same head.
+
+Since v1.1.8 three defects of published structures are repaired in memory before calculating (the raw file is
+not changed), and the counts are recorded in `calculation_settings.input_fixes`: left-handed cells (first two
+lattice vectors swapped, positions unchanged), periodic structures with an all-zero cell (boxed with 10 A of
+vacuum, one common box per slab family), and reactions between two covered surfaces with no clean slab (the
+reactant surface becomes the reference surface, only if this reproduces the reference reaction energy). A result
+computed with different repairs (or before v1.1.8 on a dataset that now gets repairs) is not resumed. Pass
+`input_fixes=False` to calculate on the unrepaired input.
 
 </details>
 
@@ -469,6 +483,7 @@ Options are grouped into **Required**, **Commonly tuned**, and **Advanced** (col
 | `damping` | Optimization damping factor. | 1.0 |
 | `structure_cache` | Reuse a relaxed clean-slab result across frame-equivalent slabs (and gas references) — large GPU savings on datasets with shared slabs (v1.1.1+). | True |
 | `allow_unstamped_resume` | Resume a result written before v1.1.6 (no calculator stamp) with a multi-head/multi-task model. Off by default because the old run may have used another head (v1.1.7+). | False |
+| `input_fixes` | Repair left-handed cells, all-zero cells and reactions without a clean slab in memory before calculating (v1.1.8+). | True |
 | `optimizer` | ASE optimizer: LBFGS / LBFGSLineSearch / BFGS / BFGSLineSearch / GPMin / MDMin / FIRE. | "LBFGS" |
 | `save_step` | Save interval for `result.json` during long runs. | 50 |
 | `chemical_bond_cutoff` | Cutoff distance for bond-change detection (A). | 6.0 |
@@ -528,6 +543,7 @@ Options are grouped into **Required**, **Commonly tuned**, and **Advanced** (col
 | `functional_name` | DFT functional for D3 parameters, names as in Grimme's dftd3 (pbe, rpbe, pbesol, b3-lyp, hse06, ...; full list `catbench.dispersion.functionals.D3_FUNCTIONALS`). SCAN/r2SCAN are not included; an unsupported name raises `ValueError`. | "pbe" |
 | `vdw_cutoff` | van der Waals cutoff (au^2). | 9000 |
 | `cn_cutoff` | Coordination number cutoff (au^2). | 1600 |
+| `backend` | `"pair_d3"` (built-in kernel) or `"cuda_dispersion"` (CUDA-Dispersion, GPL-3.0, install separately; v1.1.8+). | "pair_d3" |
 
 ### Relative energy and EOS classes
 
